@@ -1,0 +1,214 @@
+
+V2 Project Objective : V2 extends the single-DPU system with a Data Processor.
+--------------------
+
+1. The DPU first copies data into a destination SRAM region.
+2. After DPU completion IRQ, software acknowledges the DPU interrupt and starts the Data Processor on that copied data.
+
+
+For learning, the processor performs a simple 32-bit accumulation
+-----------------------------------------------------------------
+RESULT = mem[SRC]
+       + mem[SRC+1]
+       + ...
+       + mem[SRC+LENGTH-1]
+
+Example:
+
+Original SRAM
+mem[0] = 10
+mem[1] = 20
+mem[2] = 30
+mem[3] = 40
+
+        DPU
+         ↓
+
+mem[16] = 10
+mem[17] = 20
+mem[18] = 30
+mem[19] = 40
+
+        DPU IRQ
+           ↓
+      Software handles
+           ↓
+       IRQ_CLEAR
+           ↓
+   Start Data Processor
+           ↓
+
+10 + 20 + 30 + 40 = 100
+
+           ↓
+     PROC_RESULT = 100
+           ↓
+       PROC IRQ
+
+
+V2 Architecture
+---------------
+
+                         CPU / Software / TB
+                                │
+                               APB
+                                │
+                    +-----------+-----------+
+                    │                       │
+                    ▼                       ▼
+             DPU Registers          Processor Registers
+                    │                       │
+                    ▼                       ▼
+             DPU Controller          Data Processor
+                    │                       │
+              read / write                 read
+                    │                       │
+                    +-----------+-----------+
+                                │
+                                ▼
+                         256 x 32 SRAM
+
+
+DPU Controller ───────► dpu_irq
+Data Processor ───────► proc_irq
+
+
+This introduces one important design issue: both blocks need SRAM access
+------------------------------------------------------------------------
+
+V1:
+DPU ─────► SRAM
+
+V2:
+DPU ─────────┐
+             ├──► SRAM
+Processor ───┘
+
+For the first implementation, we can avoid a complicated arbiter because software starts the processor only after the DPU has completed.
+Therefore the two blocks should not access SRAM simultaneously.
+
+
+Keep all existing V1 registers unchanged
+----------------------------------------
+0x0000  DPU_CTRL
+0x0004  DPU_STATUS
+0x0008  DPU_SRC_ADDR
+0x000C  DPU_DST_ADDR
+0x0010  DPU_LENGTH
+0x0014  DPU_IRQ_STATUS
+0x0018  DPU_IRQ_CLEAR
+
+
+Add the processor registers in a separate region
+------------------------------------------------
+0x0020  PROC_CTRL
+0x0024  PROC_STATUS
+0x0028  PROC_SRC_ADDR
+0x002C  PROC_LENGTH
+0x0030  PROC_RESULT
+0x0034  PROC_IRQ_STATUS
+0x0038  PROC_IRQ_CLEAR
+
+
+Processor Register Fields
+-------------------------
+
+PROC_CTRL       : bit[0] = START
+
+PROC_STATUS     : bit[0] = BUSY bit[1] = DONE bit[2] = ERROR
+
+PROC_SRC_ADDR   : bit[7:0] = SRAM starting address
+
+PROC_LENGTH     : bit[15:0] = number of words
+
+PROC_RESULT     : bit[31:0] = accumulated result
+
+PROC_IRQ_STATUS : bit[0] = IRQ pending
+
+PROC_IRQ_CLEAR  : bit[0] = clear interrupt
+
+
+Data Processor FSM
+------------------
+
+            START
+              │
+              ▼
+            IDLE
+              │
+       validate config
+          ┌───┴────┐
+          │        │
+          ▼        ▼
+        READ     ERROR
+          │
+          ▼
+     ACCUMULATE
+          │
+          ├── more words ──► READ
+          │
+          ▼
+         DONE
+          │
+      IRQ_CLEAR
+          ▼
+         IDLE
+
+A valid processor configuration requires:
+LENGTH > 0
+
+SRC_ADDR + LENGTH <= 256
+
+
+Complete hardware/software flow
+-------------------------------
+This is the main V2 scenario:
+
+Software
+   │
+   ├── DPU_SRC = 0
+   ├── DPU_DST = 16
+   ├── DPU_LEN = 4
+   └── DPU_START
+          │
+          ▼
+        DPU BUSY
+          │
+       copy data
+          │
+          ▼
+       DPU DONE
+       DPU IRQ
+          │
+          ▼
+Software / ISR
+   │
+   ├── read DPU_STATUS
+   ├── write DPU_IRQ_CLEAR
+   │
+   ├── PROC_SRC = 16
+   ├── PROC_LEN = 4
+   └── PROC_START
+          │
+          ▼
+     PROCESSOR BUSY
+          │
+       read SRAM
+       accumulate
+          │
+          ▼
+     PROC_RESULT
+     PROC_DONE
+     PROC_IRQ
+          │
+          ▼
+Software / ISR
+   │
+   ├── read PROC_RESULT
+   └── write PROC_IRQ_CLEAR
+          │
+          ▼
+         IDLE
+
+This gives V2 several important verification concepts that V1 didn't have: dependent hardware operations, two interrupt sources, shared SRAM access, operation ordering, software-mediated synchronization, and eventually virtual sequences/reference modelling across multiple blocks.
+
