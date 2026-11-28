@@ -1,0 +1,8 @@
++incdir+common
+
+rtl/apb_slave_reg.sv
+rtl/data_controller.sv
+rtl/data_processor.sv
+rtl/data_calculator.sv
+rtl/sram_model.sv
+rtl/data_sys_top.sv
