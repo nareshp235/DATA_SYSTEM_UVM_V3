@@ -1,0 +1,3 @@
+
+-f rtl/data_sys.vc
+-f tb/data_sys_tb.vc
