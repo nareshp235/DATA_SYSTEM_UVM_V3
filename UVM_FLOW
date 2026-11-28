@@ -1,0 +1,15 @@
+tb_top
+  ↓
+run_test()
+  ↓
+UVM checks +UVM_TESTNAME
+  ↓
++UVM_TESTNAME=dc_basic_transfer_test
+  ↓
+UVM factory finds dc_basic_transfer_test
+  ↓
+creates it as uvm_test_top
+  ↓
+prints:
+
+[RNTST] Running test dc_basic_transfer_test...
